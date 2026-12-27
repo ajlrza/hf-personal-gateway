@@ -130,7 +130,7 @@ def PipelineWrapper(
     model: AutoModel, 
     tokenizer: AutoTokenizer, 
     chat: dict[str, any],
-    ):
+    ) -> str:
 
     checked_gpu = _gpu_check()
 
@@ -147,9 +147,9 @@ def PipelineWrapper(
             cache_implementation = "offloaded" if offload_flag else None
         )
 
-        tokenizer.decode(outputs[0][tokens["input_ids"].shape[-1]:])
+        return tokenizer.decode(outputs[0][tokens["input_ids"].shape[-1]:])
 
-def LoadModel(config: ModelConfig, payload: PromptPayload) -> tuple[PreTrainedModel, TokenizerBackend]:
+def LoadModel(config: ModelConfig) -> tuple[PreTrainedModel, TokenizerBackend]:
 
     if (config.model in catalog.model_config_catalog_dict):
         print("Model is already in memory")
@@ -163,6 +163,12 @@ def LoadModel(config: ModelConfig, payload: PromptPayload) -> tuple[PreTrainedMo
     tokenizer: AutoTokenizer = AutoTokenizer.from_pretrained(config.model)
 
     return (model, tokenizer)
+
+def RoutePrompt(config: ModelConfig, payload: PromptPayload) -> str:
+
+    model, tokenizer = LoadModel(config)
+
+    return PipelineWrapper(model, tokenizer, payload.Inputs)
 
 def Fallback(config: ModelConfig, prompt: PromptPayload) -> BroadcastConfigReply:
 

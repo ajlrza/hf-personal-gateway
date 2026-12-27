@@ -8,7 +8,7 @@ import datetime
 
 from gateway_process import (
     BroadcastConfigReply,
-    GPUStat,
+    RoutePrompt,
     LoadModel,
     Fallback,
 )
@@ -70,7 +70,7 @@ def Broadcast(fallback: Callable, tokens_length: int = None) -> dict[str, Broadc
         return broadcast_response
 
     
-async def Route(model: str = None, payload: PromptPayload = None) -> dict[str | Literal["error"], any] | Callable:
+async def Route(model: str | list[str] = None, payload: PromptPayload | list[PromptPayload] = None, multi=False) -> dict[str | Literal["error"], any] | Callable:
 
     in_mem_catalog: dict[str, ModelConfig] = CatalogPull(mode="dict")
 
@@ -86,6 +86,33 @@ async def Route(model: str = None, payload: PromptPayload = None) -> dict[str | 
                 return LoadModel
 
         return broadcast_response
+
+    elif (multi):
+        if (isinstance(model, list) and isinstance(payload, list)):
+            multi_results: dict[str, str | list[str]] = {}
+
+            for i in range(len(model)):
+
+                if model[i] not in multi_results:
+                    multi_results[model[i]] = RoutePrompt(
+                        config=in_mem_catalog[model[i]],
+                        payload=payload[i]
+                    ) 
+
+                elif model[i] in multi_results:
+                    multi_results[model[i]].append(
+                        RoutePrompt(
+                            config=in_mem_catalog[model[i]],
+                            payload=payload[i]
+                        )
+                    )   
+
+            return multi_results
+
+    return RoutePrompt(
+        config=in_mem_catalog[model],
+        payload=payload
+    )
 
 async def Router(model: str, payload: dict[str, any]) -> dict[str | Literal["error"], any]:
 
