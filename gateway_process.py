@@ -170,10 +170,22 @@ def RoutePrompt(config: ModelConfig, payload: PromptPayload) -> str:
 
     return PipelineWrapper(model, tokenizer, payload.Inputs)
 
-def Fallback(config: ModelConfig, prompt: PromptPayload) -> BroadcastConfigReply:
+def Evaluate(config: ModelConfig, prompt: PromptPayload, tokens_length: int = None) -> BroadcastConfigReply:
 
     max_new_tokens = None
     input_tokens = None
+
+    if (tokens_length):
+
+        window_ratio = config.context_window / tokens_length
+        print(f"Context window: {config.context_window}, Context window ratio: {window_ratio}")
+
+        if window_ratio < 0.50:
+            return BroadcastConfigReply(reply="GOOD")
+        elif window_ratio < 0.75 and window_ratio > 0.50:
+            return BroadcastConfigReply(reply="RISKY")
+        elif window_ratio > 0.75:
+            return BroadcastConfigReply(reply="NOT GOOD")
 
     try:
         gen_config = GenerationConfig.from_pretrained(config.model)
@@ -198,8 +210,8 @@ def Fallback(config: ModelConfig, prompt: PromptPayload) -> BroadcastConfigReply
             return_dict=False
         )
 
-    window_ratio = ((input_tokens or 0) + (max_new_tokens or 0)) / config.context_window
-    print(f"Context window: {config.context_window}, Output budget: {max_new_tokens if max_new_tokens else input_tokens}")
+    window_ratio = config.context_window / ((input_tokens or 0) + (max_new_tokens or 0))
+    print(f"Context window: {config.context_window}, Output budget: {max_new_tokens if max_new_tokens else input_tokens}, Context window ratio: {window_ratio}")
             
     if window_ratio < 0.50:
         return BroadcastConfigReply(reply="GOOD")

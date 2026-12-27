@@ -10,7 +10,7 @@ from gateway_process import (
     BroadcastConfigReply,
     RoutePrompt,
     LoadModel,
-    Fallback,
+    Evaluate,
 )
 
 from catalog_manager import (
@@ -29,7 +29,7 @@ class PromptPayload:
 # ------------------------------------------------------------
 
 #WIP
-def Broadcast(fallback: Callable, tokens_length: int = None) -> dict[str, BroadcastConfigReply]:
+def Broadcast(prompt: PromptPayload, tokens_length: int =None) -> dict[str, BroadcastConfigReply]:
 
     """
         Function to pass in broadcast can be anything as long as 
@@ -49,8 +49,9 @@ def Broadcast(fallback: Callable, tokens_length: int = None) -> dict[str, Broadc
     if (tokens_length is None):
 
         broadcast_response = {
-            config.model: fallback(
+            config.model: Evaluate(
                 config,
+                prompt
                 )
                 for config in in_mem_catalog
             }
@@ -60,7 +61,7 @@ def Broadcast(fallback: Callable, tokens_length: int = None) -> dict[str, Broadc
     elif (tokens_length is not None):
 
         broadcast_response = {
-            config.model: fallback(
+            config.model: Evaluate(
                 config,
                 tokens_length
                 )
@@ -114,7 +115,7 @@ async def Route(model: str | list[str] = None, payload: PromptPayload | list[Pro
         payload=payload
     )
 
-async def Router(model: str, payload: dict[str, any]) -> dict[str | Literal["error"], any]:
+async def Router(model: str | None, payload: dict[str, any]) -> dict[str | Literal["error"], any]:
 
     if (len(payload.items()) == 0):
         print("Empty payload object.")
@@ -129,7 +130,7 @@ async def Router(model: str, payload: dict[str, any]) -> dict[str | Literal["err
     RoutedRequest: dict[str, any] | Callable = None
 
     RoutedRequest: dict[str, any] | Callable = await Route(
-        payload.Model or None, 
+        model or None, 
         payload
     )
 
