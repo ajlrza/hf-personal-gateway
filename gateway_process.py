@@ -1,14 +1,14 @@
-from typing import Literal
-
 from dataclasses import dataclass
 
 import torch
 
 from typing import Literal
 
-from multiprocessing import Pool
-
-from transformers import AutoTokenizer, GenerationConfig, DynamicCache
+from transformers import (
+    AutoModel, 
+    AutoTokenizer, 
+    GenerationConfig, 
+)
 
 import catalog
 
@@ -64,10 +64,12 @@ def _gpu_manage(prev_gpu_summ: GPUSumm, gpu_summ: GPUSumm) -> None:
 
     if (prev_gpu_summ.mean_router_gpu_util < gpu_summ.mean_router_gpu_util):
         print("The mean GPU usage is higher than usual, switching to auto device..")
+        global auto_flag
         auto_flag = True
-        
+
     elif (prev_gpu_summ.max_router_gpu_util < gpu_summ.max_router_gpu_util[1]):
        print("The max GPU usage is higher than usual, offloading..")
+       global offload_flag
        offload_flag = True
 
     return      
@@ -93,9 +95,6 @@ def _gpu_check(config: ModelConfig) -> None:
         free_mem, total_mem = torch.cuda.mem_get_info(i)
         used_mem: int = total_mem - free_mem
 
-        allocated: int = torch.cuda.memory_allocated(i)
-        reserved: int = torch.cuda.memory_reserved(i)
-
         gpu_devices[device_name].router_gpu_util = used_mem
 
         gpu_mem_utils.append(used_mem)
@@ -105,29 +104,28 @@ def _gpu_check(config: ModelConfig) -> None:
 
     return _gpu_manage(prev_gpu_util_summ, gpu_util_summ)
 
-def GenerateWrapper(model: AutoModel, inputs: dict, batch=False):
+def PipelineWrapper(
+    model: AutoModel, 
+    tokenizer: AutoTokenizer, 
+    chat: dict[str, any],
+    ):
 
-    _gpu_check()
+    checked_gpu = _gpu_check()
 
-    if (batch):
+    tokens = tokenizer.apply_chat_template(
+        chat,
+        tokenize=True,
+        return_tensors="pt",
+    ).to("cuda")
 
-        if __name__ == "__main__":
+    with torch.inference_mode() as infer:
 
-            generate_fn = partial(
-                model.generate(
-                    cache_implementation = "offloaded" if offload_flag else None
-                )
-            )
+        outputs = model.generate(
+            **tokens,
+            cache_implementation = "offloaded" if offload_flag else None
+        )
 
-            with Pool as p:
-               # List decode soon
-               p.map(generate_fn, **inputs)
-
-    # Decode soon
-    model.generate(
-        **inputs,
-        cache_implementation = "offloaded" if offload_flag else None
-    )
+        tokenizer.decode(outputs[0][tokens["input_ids"].shape[-1]:])
 
 def LoadModel(config: ModelConfig, payload: PromptPayload) -> tuple[PreTrainedModel, TokenizerBackend]:
 

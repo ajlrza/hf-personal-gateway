@@ -22,7 +22,7 @@ STORE_PATH = "/storage/store.json"
 
 @dataclass(slots=True)
 class PromptPayload:
-    Payload:                dict[str, any]
+    Inputs:                 dict[str, any]
     Metadata:               dict[str, any]
     Model:                  str 
 
