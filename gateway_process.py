@@ -29,18 +29,23 @@ class BroadcastConfigReply:
     reply: Literal["GOOD", "RISKY", "NOT GOOD"]
 
 @dataclass(slots=True)
-class GPUStat:
-    router_gpu_util: int
+class DeviceStat:
+    prev_gpu_util: int
+    curr_gpu_util: int
 
 @dataclass(slots=True)
-class GPUSumm:
-    mean_router_gpu_util: int 
-    max_router_gpu_util: tuple[str, int]
+class GPUSnapshot:
+    curr_mean_util: int 
+    curr_max_util: tuple[str, int]
+    prev_mean_util: int
+    prev_max_util: tuple[str, int]
 
-gpu_devices: dict[str, GPUStat] = {}
-gpu_util_summ: GPUSumm = GPUSumm(
-    mean_router_gpu_util=0, 
-    max_router_gpu_util=0
+gpu_devices: dict[str, DeviceStat] = {}
+gpu_util_snapshot: GPUSnapshot = GPUSnapshot(
+    curr_mean_util=0, 
+    curr_max_util=(),
+    prev_mean_util=0,
+    prev_max_util=()
 )
 
 auto_flag = False
@@ -60,14 +65,14 @@ def _memory_cleaner(to_clean: list) -> None:
 
     return
 
-def _gpu_manage(prev_gpu_summ: GPUSumm, gpu_summ: GPUSumm) -> None:
+def _gpu_manage(gpu_snapshot: GPUSnapshot) -> None:
 
-    if (prev_gpu_summ.mean_router_gpu_util < gpu_summ.mean_router_gpu_util):
+    if (gpu_snapshot.prev_mean_util < gpu_snapshot.curr_mean_util):
         print("The mean GPU usage is higher than usual, switching to auto device..")
         global auto_flag
         auto_flag = True
 
-    elif (prev_gpu_summ.max_router_gpu_util < gpu_summ.max_router_gpu_util[1]):
+    elif (gpu_snapshot.curr_max_util < gpu_snapshot.prev_max_util):
        print("The max GPU usage is higher than usual, offloading..")
        global offload_flag
        offload_flag = True
@@ -76,8 +81,11 @@ def _gpu_manage(prev_gpu_summ: GPUSumm, gpu_summ: GPUSumm) -> None:
 
 def _gpu_check(config: ModelConfig) -> None:
 
-    global gpu_util_summ
-    prev_gpu_util_summ = gpu_util_summ
+    global gpu_util_snapshot
+    global gpu_devices
+
+    gpu_util_snapshot.prev_mean_util = gpu_util_snapshot.curr_mean_util
+    gpu_util_snapshot.prev_max_util = gpu_util_snapshot.curr_max_util
 
     gpu_mem_utils = []
 
@@ -87,22 +95,36 @@ def _gpu_check(config: ModelConfig) -> None:
 
         if (device_name not in gpu_devices):
 
-            gpu_devices[device_name] = GPUStat(
-                mean_router_gpu_util=0,
-                max_router_gpu_util=0
+            gpu_devices[device_name] = DeviceStat(
+                prev_gpu_util=0,
+                curr_gpu_util=0
             )
 
         free_mem, total_mem = torch.cuda.mem_get_info(i)
         used_mem: int = total_mem - free_mem
 
-        gpu_devices[device_name].router_gpu_util = used_mem
+        gpu_devices[device_name].prev_gpu_util = gpu_devices[device_name].curr_gpu_util
+
+        gpu_devices[device_name].curr_gpu_util = used_mem
 
         gpu_mem_utils.append(used_mem)
 
-    gpu_util_summ.max_router_gpu_util = max(gpu_util_summ)
-    gpu_util_summ.mean_router_gpu_util = sum(gpu_util_summ) / len(gpu_util_summ)
+    gpu_util_snapshot.prev_mean_util = gpu_util_snapshot.curr_mean_util
+    gpu_util_snapshot.curr_mean_util = sum(gpu_mem_utils) / len(gpu_mem_utils)
+    
+    iter_curr_max: tuple[str, int] = ()
+    iter_prev_max: int = 0
 
-    return _gpu_manage(prev_gpu_util_summ, gpu_util_summ)
+    for device, util in gpu_devices.items():
+
+        iter_max = max(util, iter_prev_max)
+
+        if (iter_max == util):
+            iter_curr_max = (device, util)
+
+        iter_prev_max = iter_curr_max[1]
+    
+    return _gpu_manage(gpu_util_snapshot)
 
 def PipelineWrapper(
     model: AutoModel, 
@@ -118,7 +140,7 @@ def PipelineWrapper(
         return_tensors="pt",
     ).to("cuda")
 
-    with torch.inference_mode() as infer:
+    with torch.inference_mode():
 
         outputs = model.generate(
             **tokens,
