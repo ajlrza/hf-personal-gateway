@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-import torch
+import torch, gc
 
 from typing import Literal
 
@@ -12,7 +12,7 @@ from transformers import (
 
 import catalog
 
-from catalog_manager import ModelConfig
+from catalog_manager import ModelConfig, CatalogRuntime, CatalogChecker
 
 from gateway import PromptPayload
 
@@ -74,12 +74,12 @@ def _gpu_manage(gpu_snapshot: GPUSnapshot) -> None:
 
     elif (gpu_snapshot.prev_max_util < gpu_snapshot.curr_max_util):
        print("The max GPU usage is higher than usual, offloading..")
-       global offload_flag
-       offload_flag = True
+       global offloaded_flag
+       offloaded_flag = True
 
     return      
 
-def _gpu_check(config: ModelConfig) -> None:
+def _gpu_check() -> None:
 
     global gpu_util_snapshot
     global gpu_devices
@@ -132,7 +132,20 @@ def PipelineWrapper(
     chat: dict[str, any],
     ) -> str:
 
-    checked_gpu = _gpu_check()
+    _gpu_check()
+
+    if auto_flag:
+        runtime_weights = CatalogPull()
+        
+        for automodel, autotokenizer in runtime_weights.items():
+            
+            del automodel
+            del autotokenizer
+            
+        torch.empty.cuda.cache()
+        gc.collect()
+
+        model = LoadModel(AutoModel.config._name_or_path, auto)
 
     tokens = tokenizer.apply_chat_template(
         chat,
@@ -149,24 +162,29 @@ def PipelineWrapper(
 
         return tokenizer.decode(outputs[0][tokens["input_ids"].shape[-1]:])
 
-def LoadModel(config: ModelConfig) -> tuple[PreTrainedModel, TokenizerBackend]:
+def LoadModel(model_id: str, auto_already=False) -> tuple[PreTrainedModel, TokenizerBackend]:
 
-    if (config.model in catalog.model_config_catalog_dict):
+    if (CatalogChecker(model_id) and not auto_already):
         print("Model is already in memory")
         return
 
-   # Check current CPU RAM first & GPU VRAM b4 a load
+   # Check current GPU VRAM before a load
 
-    _gpu_check(config)
+    if not auto_already:
+      _gpu_check()
 
-    model: AutoModel = AutoModel.from_pretrained(config.model, device="auto" if auto_flag else "cuda:0")
-    tokenizer: AutoTokenizer = AutoTokenizer.from_pretrained(config.model)
+    model: AutoModel = AutoModel.from_pretrained(model_id, device="auto" if auto_flag else "cuda:0")
+    tokenizer: AutoTokenizer = AutoTokenizer.from_pretrained(model_id)
 
     return (model, tokenizer)
 
 def RoutePrompt(config: ModelConfig, payload: PromptPayload) -> str:
 
-    model, tokenizer = LoadModel(config)
+    loaded: tuple | None = LoadModel(config)
+
+    if loaded is None:
+        model_runtime = CatalogPull(config.model_id)
+        return PipelineWrapper(model_runtime.automodel, model_runtime.autotokenizer, payload.Inputs)
 
     return PipelineWrapper(model, tokenizer, payload.Inputs)
 
