@@ -1,6 +1,6 @@
 # hf-personal-gateway
 
-A self-service, lightweight router and gateway for HuggingFace-based LLMs. Register each model's config, context window in a GPU-managed runtime catalog persisted to JSON.
+A self-service, lightweight GPU-informed gateway for HuggingFace-based LLMs. Register each model's config, context window in a runtime catalog persisted to JSON.
 
 > Work in progress.
 
