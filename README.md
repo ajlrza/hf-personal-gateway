@@ -10,17 +10,12 @@ A self-service, lightweight GPU-informed gateway for HuggingFace-based LLMs. Reg
 
 1. **Register** a model by entering its config once: endpoint, API key, and context window.
 2. **Store** the config in the local config store (`store.py` with a JSON mirror in `store.json`).
-3. **Route a prompt**: the router looks up the stored config for the requested model, checks the GPU memory footprint against a baseline, and loads the model and tokenizer in-memory only if not already resident (weights stay in GPU VRAM across routes; idle KV-cache sits in CPU RAM and is swapped in via DynamicCache when needed).
-Broadcast when no model is given or the provider is down: it broadcasts and counts the prompt's actual input tokens (via the tokenizer chat template, plus the model's GenerationConfig output budget where available) against every stored model's context window, and each model is flagged GOOD, RISKY, or NOT GOOD based on the window ratio (<50%, <75%, ≥75%).
-4. **Post-route memory check**: after a route completes, the memory footprint is compared against the baseline; if a threshold is exceeded on a previously-cached route, the route is flagged risky and a warning is printed to the command line (targeting docker/Colab/Kaggle environments).
+3. **Route a prompt**: the router looks up the stored config for the requested model, checks the GPU memory footprint against a baseline, and loads the model and tokenizer that's offloaded if GPU util is high.
+Broadcast when no model is given or the context window is too large: it broadcasts and counts the prompt's actual input tokens (via the tokenizer chat template, plus the model's GenerationConfig output budget where available) against every stored model's context window, and each model is flagged GOOD, RISKY, or NOT GOOD based on the window ratio (<50%, <75%, ≥75%). 
 
 ## Config store
 
 Each model entry holds the values the router needs to serve it plus the endpoint and key. Changes made at runtime are written to the Python store for in-memory performance and stored to JSON permanently.
-
-## Status
-
-Under active development. 
 
 # Sample Model API Configures
 
@@ -28,9 +23,6 @@ Under active development.
 ```python
 Qwen: ModelConfig = ModelConfig(
     model="Qwen/Qwen3-0.6B",
-    last_update=int(datetime.datetime.now().timestamp()),
-    kv_cache_cpu={"enabled": True, "device": "cpu", "max_size_mb": 2048}
-)
 ```
 
 ### Model Catalog - JSON Permanent Storage
