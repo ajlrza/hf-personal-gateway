@@ -1,10 +1,16 @@
 from dataclasses import dataclass, asdict
+
 from typing import Literal, Any
+
 from pathlib import Path
-import argparse
-import datetime
-import os
-import orjson
+
+import argparse, datetime, os, orjson
+
+from transformers import (
+    AutoModel, 
+    AutoTokenizer, 
+    GenerationConfig, 
+)
 
 from . import catalog
 
@@ -15,6 +21,10 @@ class ModelConfig:
     context_window: int
     last_update: datetime.datetime | str
 
+@dataclass(slots=True)
+class RuntimeModel:
+    automodel: AutoModel
+    autotokenizer: AutoTokenizer 
 
 CONFIG_ARGS: set[str] = {
     "model",
@@ -137,18 +147,30 @@ def ModelAPIUpdate(arg_vals: list[str] | None = None) -> None | Literal[False]:
     print("Model Configuration successfully updated!")
     return None
 
-
 def CatalogChecker(model_name: str) -> ModelConfig | Literal[False]:
     if model_name in catalog.model_config_catalog_dict:
         return catalog.model_config_catalog_dict[model_name]
     return False
-
 
 def CatalogPull(mode: Literal["list", "dict"]) -> list[ModelConfig] | dict[str, ModelConfig]:
     if mode == "list":
         return catalog.model_config_catalog_list
     return catalog.model_config_catalog_dict
 
+def CatalogRuntime(model:str, automodel: AutoModel, autotokenizer: AutoTokenizer):
+
+    if not CatalogChecker(model):  
+       catalog.model_config_catalog_dict[model] = ModelRuntime(
+           automodel=automodel, 
+           autotokenizer=autotokenizer
+       )
+    else:
+       catalog.model_config_catalog_dict[model].update(ModelRuntime(
+           automodel=automodel, 
+           autotokenizer=autotokenizer
+       )
+    )
+    return
 
 if __name__ == "__main__":
     main_ap = argparse.ArgumentParser()
