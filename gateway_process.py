@@ -72,7 +72,7 @@ def _gpu_manage(gpu_snapshot: GPUSnapshot) -> None:
         global auto_flag
         auto_flag = True
 
-    elif (gpu_snapshot.curr_max_util < gpu_snapshot.prev_max_util):
+    elif (gpu_snapshot.prev_max_util < gpu_snapshot.curr_max_util):
        print("The max GPU usage is higher than usual, offloading..")
        global offload_flag
        offload_flag = True
