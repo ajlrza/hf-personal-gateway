@@ -8,8 +8,10 @@ import datetime
 
 from gateway_process import (
     BroadcastConfigReply,
+
     RoutePrompt,
     LoadModel,
+
     Evaluate,
 )
 
@@ -76,11 +78,11 @@ async def Route(model: str | list[str] = None, payload: PromptPayload | list[Pro
     in_mem_catalog: dict[str, ModelConfig] = CatalogPull(mode="dict")
 
     if isinstance(model, NoneType):
-        broadcast_response: dict[str, BroadcastConfigReply] = Broadcast(Fallback, payload.Payload)
+        broadcast_response: dict[str, BroadcastConfigReply] = Broadcast(Evaluate, payload.Inputs)
 
         for model, config in broadcast_response.items():
 
-            if config.reply == "NOT GOOD" and config.why == "WINDOW":
+            if config.reply == "NOT GOOD":
               fallback_route = Fallback(payload)
 
             elif config.reply == "GOOD":

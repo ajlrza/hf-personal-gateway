@@ -10,15 +10,14 @@ from transformers import (
     GenerationConfig, 
 )
 
-import catalog
+from catalog_manager import (
+    ModelConfig,
 
-from catalog_manager import ModelConfig, CatalogRuntime, CatalogChecker
+    CatalogPull, 
+    CatalogChecker,
+)
 
 from gateway import PromptPayload
-
-from collections.abc import Callable
-
-from functools import partial
 
 @dataclass(slots=True)
 class BroadcastModelReply:
@@ -52,18 +51,6 @@ auto_flag = False
 offload_flag = False
 
 # ------------------------------------------------------------
-
-def _memory_cleaner(to_clean: list) -> None:
-
-    if len(to_clean) > 1:
-        for object in to_clean:
-            del object
-
-    del to_clean[0]
-
-    torch.cuda.empty_cache()
-
-    return
 
 def _gpu_manage(gpu_snapshot: GPUSnapshot) -> None:
 
@@ -145,7 +132,7 @@ def PipelineWrapper(
         torch.empty.cuda.cache()
         gc.collect()
 
-        model = LoadModel(AutoModel.config._name_or_path, auto)
+        model = LoadModel(model_id=AutoModel.config._name_or_path, auto_already=auto_flag)
 
     tokens = tokenizer.apply_chat_template(
         chat,
@@ -186,7 +173,7 @@ def RoutePrompt(config: ModelConfig, payload: PromptPayload) -> str:
         model_runtime = CatalogPull(config.model_id)
         return PipelineWrapper(model_runtime.automodel, model_runtime.autotokenizer, payload.Inputs)
 
-    return PipelineWrapper(model, tokenizer, payload.Inputs)
+    return PipelineWrapper(loaded[0], loaded[1], payload.Inputs)
 
 def Evaluate(config: ModelConfig, prompt: PromptPayload, tokens_length: int = None) -> BroadcastConfigReply:
 
@@ -237,3 +224,6 @@ def Evaluate(config: ModelConfig, prompt: PromptPayload, tokens_length: int = No
         return BroadcastConfigReply(reply="RISKY")
     elif window_ratio > 0.75:
         return BroadcastConfigReply(reply="NOT GOOD")
+
+def Fallback(prompt: PromptPayload) -> str:
+    
