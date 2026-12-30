@@ -13,7 +13,6 @@ from transformers import (
 
 from . import catalog
 
-
 @dataclass(slots=True)
 class ModelConfig:
     model: str
@@ -39,6 +38,8 @@ CONFIG_ARGS: set[str] = {
 
 CATALOG_JSON_PATH = Path(__file__).resolve().parent / "catalog.json"
 
+# --------------------------------------------------------------------------------------------------------------
+
 
 def UpdateJSON(model_api_config: ModelConfig) -> None:
 
@@ -53,25 +54,25 @@ def UpdateJSON(model_api_config: ModelConfig) -> None:
             data = orjson.load(file)
             
         data.append(dictionified_config)
-        print(f"Model API configuration appended at ioaded {CATALOG_JSON_PATH}")
+        print(f"{model_api_config.model}'s configuration appended at {CATALOG_JSON_PATH}")
 
         with open(CATALOG_JSON_PATH, "w", encoding="utf-8") as catalog_json:
             orjson.dump(catalog_json, data, option=orjson.OPT_INDENT_2)
-            print(f"Model API configuration successfully updated.")
+            print(f"{model_api_config.model}'s configuration successfully updated.")
     else:
         with open(CATALOG_JSON_PATH, 'w', encoding="utf-8") as catalog_json:
             orjson.dump(catalog_json, data, option=orjson.OPT_INDENT_2 )
-            print(f"Model API configuration successfully updated.")
+            print(f"{model_api_config.model}'s configuration successfully updated.")
 
-def _build_parser(is_update: bool = False, is_add_fallback: bool = False) -> argparse.ArgumentParser:
+def _build_parser(is_update: bool = False, bulk_arg: bool = False) -> argparse.ArgumentParser:
     
     ap = argparse.ArgumentParser()
     nargs = "?" if is_update else None
 
-    if is_add_fallback:
-        ap.add_argument("--fallback_model", dest="fallback_model", type=str, required=True)
-        ap.add_argument("--last_update", dest="last_update", nargs=nargs, type=str, default=str(int(datetime.datetime.now().timestamp())))
-        ap.add_argument("--window", dest="context_window", nargs=nargs, type=int, default=0)
+    if bulk_arg:
+        ap.add_argument("--model", dest="model", type=list, required=True)
+        ap.add_argument("--last_update", dest="last_update", nargs=nargs, type=list, default=str(int(datetime.datetime.now().timestamp())))
+        ap.add_argument("--window", dest="context_window", nargs=nargs, type=list, default=0)     
 
     ap.add_argument("--model", dest="model", type=str, required=True)
     ap.add_argument("--last_update", dest="last_update", nargs=nargs, type=str, default=str(int(datetime.datetime.now().timestamp())))
@@ -79,13 +80,13 @@ def _build_parser(is_update: bool = False, is_add_fallback: bool = False) -> arg
 
     return ap
 
-def ModelAPIRegister(arg_vals: list[str] | None = None) -> None | Literal[False]:
+def ModelAPIRegister(arg_vals: list[str] | None = None, bulk: bool = False) -> None | Literal[False]:
     
     ap = _build_parser(is_update=False)
     args = ap.parse_args(arg_vals)
 
     if args.model in catalog.model_config_catalog_dict:
-        print("Model API already exists.")
+        print(f"{args.model}'s configuration already exists.")
         return False
 
     window_val: int | Literal["N/A"] = "N/A" if (not args.context_window or args.context_window < 1) else args.context_window
@@ -119,22 +120,22 @@ def ModelAPIRegister(arg_vals: list[str] | None = None) -> None | Literal[False]
     UpdateJSON(config_to_reg)
 
     if getattr(catalog, config_to_reg.model, None):
-        print("Model Configuration successfully registered!")
+        print(f"{args.model}'s Configuration successfully registered!")
 
     else:
-        print("Model Configuration did not register.")
+        print(f"{args.model}'s Configuration did not register.")
         return False
 
-    print("Model Configuration successfully registered.")
+    print(f"{args.model}'s Configuration successfully registered.")
     return config_to_reg
 
-def ModelAPIUpdate(arg_vals: list[str] | None = None) -> None | Literal[False]:
+def ModelAPIUpdate(arg_vals: list[str] | None = None, bulk: bool = False) -> None | Literal[False]:
     
     ap = _build_parser(is_update=True)
     args = ap.parse_args(arg_vals)
 
     if args.model not in catalog.model_config_catalog_dict:
-        print("Model does not exist.")
+        print(f"{args.model}'s configuration does not exist.")
         return False
 
     config_to_upd: ModelConfig = catalog.model_config_catalog_dict[args.model]
@@ -169,12 +170,23 @@ def ModelAPIUpdate(arg_vals: list[str] | None = None) -> None | Literal[False]:
 
     UpdateJSON(config_to_upd)
 
-    print("Model Configuration successfully updated!")
+    print(f"{args.model}'s configuration successfully updated!")
     return None
 
-def ModelAPIFallback(arg_vals: list[str] | None = None) -> None | Literal[False]:
+def ModelAPIFallback(arg_vals: list[str] | None = None, bulk: bool = False) -> None | Literal[False]:
 
+    ap = _build_parser(is_update=False)
+    args = ap.parse_args(arg_vals)
 
+    if args.fallback_model in catalog.fallback_model_config_catalog_dict:
+        print(f"{args.fallback_model}'s configuration as fallback model already exists.")
+        return False
+
+    unique_fallback_models: set = None
+
+    if isinstance(args.fallback_model, list):
+
+        unique_fallback_models = set(args.fallback_models) & set(catalog.fallback_model_config_catalog_list)
 
 def CatalogChecker(model_name: str) -> ModelConfig | Literal[False]:
     if model_name in catalog.model_config_catalog_dict:
@@ -183,6 +195,7 @@ def CatalogChecker(model_name: str) -> ModelConfig | Literal[False]:
     return False
 
 def CatalogPull(mode: Literal["list", "dict"]) -> list[ModelConfig] | dict[str, ModelConfig]:
+
     if mode == "list":
         return catalog.model_config_catalog_list
 
@@ -209,11 +222,12 @@ def CatalogRuntime(model:str, automodel: AutoModel, autotokenizer: AutoTokenizer
 if __name__ == "__main__":
     main_ap = argparse.ArgumentParser()
     main_ap.add_argument("--manage", type=str, choices=["register", "update", "add_fallback"], required=True)
+    main_ap.add_argument("--process", type=str, choices=["single", "bulk"], required=True)
     main_args, remaining = main_ap.parse_known_args()
 
     if main_args.manage == "register":
-        ModelAPIRegister(remaining)
+        ModelAPIRegister(remaining, bulk=True if main_args.process == "bulk" else False)
     elif main_args.manage == "update":
-        ModelAPIUpdate(remaining)
+        ModelAPIUpdate(remaining, bulk=True if main_args.process == "bulk" else False)
     elif main_args.manage == "add_fallback":
-        ModelAPIFallback(remaining)
+        ModelAPIFallback(remaining, bulk=True if main_args.process == "bulk" else False)
