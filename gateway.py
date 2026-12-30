@@ -7,12 +7,13 @@ from collections.abc import Callable
 import datetime
 
 from gateway_process import (
+
     BroadcastConfigReply,
+    GPUSnapshot,
 
     RoutePrompt,
     LoadModel,
-
-    Evaluate,
+    BroadcastEvaluate,
 )
 
 from catalog_manager import (
@@ -31,7 +32,12 @@ class PromptPayload:
 # ------------------------------------------------------------
 
 #WIP
-def Broadcast(prompt: PromptPayload, tokens_length: int =None) -> dict[str, BroadcastConfigReply]:
+def Broadcast(
+    prompt: PromptPayload, 
+    gpu_snapshot: GPUSnapshot, 
+    tokens_length: int = None, 
+    for_fallback: bool = False
+) -> dict[str, BroadcastConfigReply] | Literal[False]:
 
     """
         Function to pass in broadcast can be anything as long as 
@@ -42,43 +48,82 @@ def Broadcast(prompt: PromptPayload, tokens_length: int =None) -> dict[str, Broa
 
     """
 
-    in_mem_catalog: list[ModelConfig] = CatalogPull(mode="list")
+    in_mem_catalog: list[ModelConfig] | None = CatalogPull(mode="list") if not for_fallback else None
+    in_mem_fallback_catalog: list[ModelConfig] | None = CatalogPull(mode="list", fallback=True) if for_fallback else None
 
-    if (len(in_mem_catalog) == 0):
-        print("No model configs are listed yet, please register a model API config first.")
-        return
+    if not in_mem_catalog and not for_fallback:
+        print("No model configurations are listed yet, please register a model configuration first.")
+        return False
 
-    if (tokens_length is None):
+    if not in_mem_fallback_catalog and for_fallback:
+        print("No fallback model configurations are listed yet, please register a fallback model configuration first.")
+        return False
 
-        broadcast_response = {
-            config.model: Evaluate(
-                config,
-                prompt
+    if tokens_length is None:
+
+        if for_fallback:
+
+            eval_response = {
+                config.model: BroadcastEvaluate(
+                    config=config,
+                    prompt=prompt,
+                    gpu_snapshot=gpu_snapshot
+                    )
+                    for config in in_mem_catalog
+                }
+
+            return eval_response
+
+        eval_response = {
+            config.model: BroadcastEvaluate(
+                config=config,
+                prompt=prompt,
+                gpu_snapshot=gpu_snapshot
                 )
                 for config in in_mem_catalog
             }
         
-        return broadcast_response
+        return eval_response
 
     elif (tokens_length is not None):
 
-        broadcast_response = {
+        if for_fallback:
+
+            eval_response = {
+                config.model: BroadcastEvaluate(
+                    config=config,
+                    tokens_length=tokens_length
+                    )
+                    for config in in_mem_fallback_catalog
+                }
+
+            return eval_response
+
+        eval_response = {
             config.model: Evaluate(
-                config,
-                tokens_length
+                config=config,
+                tokens_length=tokens_length
                 )
                 for config in in_mem_catalog
             }
         
-        return broadcast_response
-
+        return eval_response
     
-async def Route(model: str | list[str] = None, payload: PromptPayload | list[PromptPayload] = None, multi=False) -> dict[str | Literal["error"], any] | Callable:
+async def Route(
+    gpu_snapshot: GPUSnapshot,
+    model: str | list[str] = None, 
+    payload: PromptPayload | list[PromptPayload] = None, 
+    multi: bool = False,
+) -> tuple[str, GPUSnapshot] | dict[str | Literal["error"], any] | Callable:
 
     in_mem_catalog: dict[str, ModelConfig] = CatalogPull(mode="dict")
 
     if isinstance(model, NoneType):
-        broadcast_response: dict[str, BroadcastConfigReply] = Broadcast(Evaluate, payload.Inputs)
+        broadcast_response: dict[str, BroadcastConfigReply] = Broadcast(
+            Evaluate, 
+            payload.Inputs, 
+            gpu_snapshot
+        )
 
         for model, config in broadcast_response.items():
 
@@ -91,18 +136,21 @@ async def Route(model: str | list[str] = None, payload: PromptPayload | list[Pro
         return broadcast_response
 
     elif (multi):
+        
         if (isinstance(model, list) and isinstance(payload, list)):
             multi_results: dict[str, str | list[str]] = {}
 
             for i in range(len(model)):
 
                 if model[i] not in multi_results:
+                    
                     multi_results[model[i]] = RoutePrompt(
                         config=in_mem_catalog[model[i]],
                         payload=payload[i]
                     ) 
 
                 elif model[i] in multi_results:
+
                     multi_results[model[i]].append(
                         RoutePrompt(
                             config=in_mem_catalog[model[i]],
@@ -114,7 +162,8 @@ async def Route(model: str | list[str] = None, payload: PromptPayload | list[Pro
 
     return RoutePrompt(
         config=in_mem_catalog[model],
-        payload=payload
+        payload=payload,
+        gpu_snapshot=GPUSnapshot
     )
 
 async def Router(model: str | None, payload: dict[str, any]) -> dict[str | Literal["error"], any]:

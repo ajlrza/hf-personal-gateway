@@ -188,20 +188,21 @@ def ModelAPIFallback(arg_vals: list[str] | None = None, bulk: bool = False) -> N
 
         unique_fallback_models = set(args.fallback_models) & set(catalog.fallback_model_config_catalog_list)
 
-def CatalogChecker(model_name: str) -> ModelConfig | Literal[False]:
-    if model_name in catalog.model_config_catalog_dict:
-        return catalog.model_config_catalog_dict[model_name]
+def CatalogChecker(model_name: str, fallback: bool = False) -> ModelConfig | Literal[False]:
 
-    return False
+    if fallback:
+        return catalog.fallback_model_config_catalog_dict[model_name] if model_name in catalog.fallback_model_config_catalog_dict else False
 
-def CatalogPull(mode: Literal["list", "dict"]) -> list[ModelConfig] | dict[str, ModelConfig]:
+    return catalog.model_config_catalog_dict[model_name] if model_name in catalog.fallback_model_config_catalog_dict
 
-    if mode == "list":
-        return catalog.model_config_catalog_list
+def CatalogPull(mode: Literal["list", "dict"], fallback: bool = False) -> list[ModelConfig] | dict[str, ModelConfig]:
 
-    return catalog.model_config_catalog_dict
+    if fallback:
+        return catalog.fallback_model_config_catalog_list if mode == "list" else catalog.fallback_model_config_catalog_dict
 
-def CatalogRuntime(model:str, automodel: AutoModel, autotokenizer: AutoTokenizer):
+    return catalog.model_config_catalog_list if mode == "list" else catalog.model_config_catalog_dict
+
+def CatalogRuntimeUpdate(model: str, automodel: AutoModel, autotokenizer: AutoTokenizer, fallback: bool = False):
 
     if not CatalogChecker(model):
 

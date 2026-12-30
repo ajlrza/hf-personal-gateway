@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-import torch, gc
+import torch, gc, threading
 
 from typing import Literal
 
@@ -28,6 +28,24 @@ class BroadcastConfigReply:
     reply: Literal["GOOD", "RISKY", "NOT GOOD"]
 
 @dataclass(slots=True)
+class GPU:
+
+    auto_flag: bool = False
+    offload_flag: bool = False
+
+    def _gpu_manage(self, gpu_snapshot: GPUSnapshot) -> None:
+
+        if (gpu_snapshot.prev_mean_util < gpu_snapshot.curr_mean_util):
+            print("The mean GPU usage is higher than usual, switching to auto device..")
+            self.auto_flag = True
+
+        elif (gpu_snapshot.prev_max_util < gpu_snapshot.curr_max_util):
+            print("The max GPU usage is higher than usual, offloading..")
+            self.offloaded_flag = True
+
+        return 
+
+@dataclass(slots=True)
 class DeviceStat:
     prev_gpu_util: int
     curr_gpu_util: int
@@ -37,39 +55,17 @@ class GPUSnapshot:
     curr_mean_util: int 
     curr_max_util: tuple[str, int]
     prev_mean_util: int
-    prev_max_util: tuple[str, int]
+    prev_max_util: tuple[str, int] 
 
-gpu_devices: dict[str, DeviceStat] = {}
-gpu_util_snapshot: GPUSnapshot = GPUSnapshot(
-    curr_mean_util=0, 
-    curr_max_util=(),
-    prev_mean_util=0,
-    prev_max_util=()
-)
-
-auto_flag = False
-offload_flag = False
+@dataclass(slots=True)
+class ModelLoad:
+    model: AutoModel
+    tokenizer: AutoTokenizer
+    snapshot: GPUSnapshot
 
 # ------------------------------------------------------------
 
-def _gpu_manage(gpu_snapshot: GPUSnapshot) -> None:
-
-    if (gpu_snapshot.prev_mean_util < gpu_snapshot.curr_mean_util):
-        print("The mean GPU usage is higher than usual, switching to auto device..")
-        global auto_flag
-        auto_flag = True
-
-    elif (gpu_snapshot.prev_max_util < gpu_snapshot.curr_max_util):
-       print("The max GPU usage is higher than usual, offloading..")
-       global offloaded_flag
-       offloaded_flag = True
-
-    return      
-
-def _gpu_check() -> None:
-
-    global gpu_util_snapshot
-    global gpu_devices
+def _gpu_check(gpu_devices: dict[str, DeviceStat], gpu_util_snapshot: GPUSnapshot) -> GPUSnapshot:
 
     gpu_util_snapshot.prev_mean_util = gpu_util_snapshot.curr_mean_util
     gpu_util_snapshot.prev_max_util = gpu_util_snapshot.curr_max_util
@@ -111,28 +107,18 @@ def _gpu_check() -> None:
 
         iter_prev_max = iter_curr_max[1]
     
-    return _gpu_manage(gpu_util_snapshot)
+    return gpu_util_snapshot
 
 def PipelineWrapper(
     model: AutoModel, 
     tokenizer: AutoTokenizer, 
     chat: dict[str, any],
-    ) -> str:
+    gpu_state: GPU,
+    gpu_devices: dict[str, DeviceStat],
+    gpu_snapshot: GPUSnapshot
+) -> tuple[str, GPUSnapshot]:
 
-    _gpu_check()
-
-    if auto_flag:
-        runtime_weights = CatalogPull()
-        
-        for automodel, autotokenizer in runtime_weights.items():
-            
-            del automodel
-            del autotokenizer
-            
-        torch.empty.cuda.cache()
-        gc.collect()
-
-        model = LoadModel(model_id=AutoModel.config._name_or_path, auto_already=auto_flag)
+    gpu_util_snapshot = _gpu_check(gpu_devices, gpu_snapshot)
 
     tokens = tokenizer.apply_chat_template(
         chat,
@@ -144,41 +130,75 @@ def PipelineWrapper(
 
         outputs = model.generate(
             **tokens,
-            cache_implementation = "offloaded" if offload_flag else None
+            cache_implementation = "offloaded" if gpu_state.offload_flag else None
         )
 
-        return tokenizer.decode(outputs[0][tokens["input_ids"].shape[-1]:])
+        return (tokenizer.decode(outputs[0][tokens["input_ids"].shape[-1]:]), gpu_util_snapshot)
 
-def LoadModel(model_id: str, auto_already=False) -> tuple[PreTrainedModel, TokenizerBackend]:
+def LoadModel(
+    model_id: str, 
+    gpu_state: GPU, 
+    gpu_devices: dict[str, DeviceStat],
+    gpu_snapshot: GPUSnapshot
+) -> ModelLoad:
 
-    if (CatalogChecker(model_id) and not auto_already):
+    if CatalogChecker(model_id) and gpu_state.auto_flag:
         print("Model is already in memory")
         return
 
+    elif CatalogChecker(model_id) and gpu_state.auto_flag:
+        
+        runtime_weights = CatalogPull()
+        
+        for automodel, autotokenizer in runtime_weights.items():
+            
+            del automodel
+            del autotokenizer
+            
+        torch.empty.cuda.cache()
+        gc.collect()
+
    # Check current GPU VRAM before a load
 
-    if not auto_already:
-      _gpu_check()
+    if not gpu_state.auto_flag:
+      gpu_snapshot = _gpu_check(gpu_devices, gpu_snapshot)
 
-    model: AutoModel = AutoModel.from_pretrained(model_id, device="auto" if auto_flag else "cuda:0")
+    model: AutoModel = AutoModel.from_pretrained(model_id, device="auto" if gpu_state.auto_flag else "cuda:0")
     tokenizer: AutoTokenizer = AutoTokenizer.from_pretrained(model_id)
 
-    return (model, tokenizer)
+    return ModelLoad(
+        model=model,
+        tokenizer=tokenizer,
+        snapshot=gpu_snapshot
+        )
 
-def RoutePrompt(config: ModelConfig, payload: PromptPayload) -> str:
+def RoutePrompt(config: ModelConfig, payload: PromptPayload, gpu_snapshot: GPUSnapshot) -> tuple[str, GPUSnapshot]:
 
-    loaded: tuple | None = LoadModel(config)
+    loaded: tuple | None = LoadModel(config.model)
 
     if loaded is None:
+
         model_runtime = CatalogPull(config.model_id)
-        return PipelineWrapper(model_runtime.automodel, model_runtime.autotokenizer, payload.Inputs)
 
-    return PipelineWrapper(loaded[0], loaded[1], payload.Inputs)
+        return PipelineWrapper(
+            model=model_runtime.automodel, 
+            tokenizer=model_runtime.autotokenizer, 
+            chat=payload.Inputs, 
+            gpu_snapshot=gpu_snapshot
+        )
 
-def Evaluate(config: ModelConfig, prompt: PromptPayload, tokens_length: int = None) -> BroadcastConfigReply:
+    return PipelineWrapper(
+        model=loaded[0], 
+        tokenizer=loaded[1], 
+        chat=payload.Inputs, 
+        gpu_snapshot=gpu_snapshot
+    )
+
+def BroadcastEvaluate(config: ModelConfig, prompt: PromptPayload, gpu_snapshot: GPUSnapshot, tokens_length: int = None) -> BroadcastConfigReply:
 
     max_new_tokens = None
     input_tokens = None
+    initial_gpu_snapshot = gpu_snapshot
 
     if (tokens_length):
 
@@ -224,6 +244,3 @@ def Evaluate(config: ModelConfig, prompt: PromptPayload, tokens_length: int = No
         return BroadcastConfigReply(reply="RISKY")
     elif window_ratio > 0.75:
         return BroadcastConfigReply(reply="NOT GOOD")
-
-def Fallback(prompt: PromptPayload) -> str:
-    
