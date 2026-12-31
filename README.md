@@ -8,10 +8,10 @@ A self-service, lightweight GPU-informed gateway for HuggingFace-based LLMs. Reg
 
 ## How it works
 
-1. **Register** a model by entering its config once: endpoint, API key, and context window.
-2. **Store** the config in the local config store (`store.py` with a JSON mirror in `store.json`).
-3. **Route a prompt**: the router looks up the stored config for the requested model, checks the GPU memory footprint against a baseline, and loads the model and tokenizer that's offloaded if GPU util is high.
-Broadcast when no model is given or the context window is too large: it broadcasts and counts the prompt's actual input tokens (via the tokenizer chat template, plus the model's GenerationConfig output budget where available) against every stored model's context window, and each model is flagged GOOD, RISKY, or NOT GOOD based on the window ratio (<50%, <75%, ≥75%). 
+1. **Register** a model is registered entering its HF configuration: model-id, context_window (if possible), and last_update (defaults to current datetime)
+2. **Store** a model configuration is stored in the local config store (`store.py` with a JSON mirror in `store.json` for persistency).
+3. **Route a prompt**: Simply pass a chat-templated message to Router() and the router looks up the stored config for the requested model, checks the GPU memory footprint, and loads the model and tokenizer that's offloaded if GPU util is high. If the GPU util mean across devices peaks, the device map automatically sets to ```"auto"```
+5. **Broadcast** when no model is given or the context window is too large: it broadcasts and counts the prompt's actual input tokens (via the tokenizer chat template, plus the model's GenerationConfig output budget where available) against every stored model's context window, and each model is flagged GOOD, RISKY, or NOT GOOD based on the window ratio (<50%, <75%, ≥75%). 
 
 ## Config store
 
