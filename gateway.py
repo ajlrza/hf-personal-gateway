@@ -10,6 +10,7 @@ from gateway_process import (
 
     BroadcastConfigReply,
     GPUSnapshot,
+    GPU,
 
     RoutePrompt,
     LoadModel,
@@ -31,7 +32,6 @@ class PromptPayload:
 
 # ------------------------------------------------------------
 
-#WIP
 def Broadcast(
     prompt: PromptPayload, 
     gpu_snapshot: GPUSnapshot, 
@@ -100,7 +100,7 @@ def Broadcast(
             return eval_response
 
         eval_response = {
-            config.model: Evaluate(
+            config.model: BroadcastEvaluate(
                 config=config,
                 tokens_length=tokens_length
                 )
@@ -128,7 +128,7 @@ async def Route(
         for model, config in broadcast_response.items():
 
             if config.reply == "NOT GOOD":
-              fallback_route = Fallback(payload)
+              broadcast_response = Fallback(payload)
 
             elif config.reply == "GOOD":
                 return LoadModel
@@ -160,13 +160,9 @@ async def Route(
 
             return multi_results
 
-    return RoutePrompt(
-        config=in_mem_catalog[model],
-        payload=payload,
-        gpu_snapshot=GPUSnapshot
-    )
+    return RoutePrompt
 
-async def Router(model: str | None, payload: dict[str, any]) -> dict[str | Literal["error"], any]:
+async def Router(model: str | None, payload: dict[str, any], gpu: GPU) -> dict[str | Literal["error"], any]:
 
     if (len(payload.items()) == 0):
         print("Empty payload object.")
@@ -186,7 +182,6 @@ async def Router(model: str | None, payload: dict[str, any]) -> dict[str | Liter
     )
 
     if isinstance(RoutedRequest, Callable):
-        broadcasted_response = RoutedRequest(wrapped_payload)
-        return broadcasted_response
+        return  RoutedRequest(config=model, payload=payload, gpu_snapshot=GPU.gpu_snapshot)
     else:
         return RoutedRequest

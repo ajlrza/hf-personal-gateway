@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-import torch, gc, threading
+import torch, gc
 
 from typing import Literal
 
@@ -32,16 +32,32 @@ class GPU:
 
     auto_flag: bool = False
     offload_flag: bool = False
+    gpu_threshold: float
+    gpu_snapshot: GPUSnapshot
+    mean_spike: int
+    max_spike: int
 
     def _gpu_manage(self, gpu_snapshot: GPUSnapshot) -> None:
 
-        if (gpu_snapshot.prev_mean_util < gpu_snapshot.curr_mean_util):
-            print("The mean GPU usage is higher than usual, switching to auto device..")
-            self.auto_flag = True
+        # Compare the previous mean GPU utilization against the current mean
+        # Trigger cpu offloading if mean usage has increased against the configured threshold
+        if gpu_snapshot.curr_mean_util >= self.gpu_threshold:
 
-        elif (gpu_snapshot.prev_max_util < gpu_snapshot.curr_max_util):
-            print("The max GPU usage is higher than usual, offloading..")
+            if gpu_snapshot.prev_mean_util <= gpu_snapshot.curr_mean_util:
+                self.mean_spike += 1
+
+            print("The mean GPU usage is higher than usual, applying offloaded cache implementation..")
             self.offloaded_flag = True
+
+        # Compare the previous peak GPU utilization against the current peak
+        # Trigger auto device mapping if peak usage has increased against the configured threshold
+        elif gpu_snapshot.curr_max_util >= self.gpu_threshold:
+
+            if gpu_snapshot.prev_max_util <= gpu_snapshot.curr_max_util:
+                self.max_spike += 1
+
+            print("The max GPU usage is higher than usual, switching to auto device mapping..")
+            self.auto_flag = True
 
         return 
 
