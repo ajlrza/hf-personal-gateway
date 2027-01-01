@@ -11,7 +11,7 @@ from transformers import (
     AutoTokenizer, 
 )
 
-from . import catalog
+import catalog
 
 @dataclass(slots=True)
 class ModelConfig:
@@ -33,7 +33,7 @@ class RuntimeModel:
 CONFIG_ARGS: set[str] = {
     "model",
     "last_update",
-    "window",
+    "context_window",
 }
 
 CATALOG_JSON_PATH = Path(__file__).resolve().parent / "catalog.json"
@@ -51,17 +51,18 @@ def UpdateJSON(model_api_config: ModelConfig) -> None:
 
         with open(CATALOG_JSON_PATH, "r", encoding="utf-8") as file:
             print(f"Catalog JSON opened at {CATALOG_JSON_PATH}")
-            data = orjson.load(file)
+            data = orjson.loads(file.read())
             
-        data.append(dictionified_config)
+        data[model_api_config.model] = dictionified_config
         print(f"{model_api_config.model}'s configuration appended at {CATALOG_JSON_PATH}")
 
-        with open(CATALOG_JSON_PATH, "w", encoding="utf-8") as catalog_json:
-            orjson.dump(catalog_json, data, option=orjson.OPT_INDENT_2)
+        with open(CATALOG_JSON_PATH, "wb") as catalog_json:
+            catalog_json.write(orjson.dumps(data, option=orjson.OPT_INDENT_2))
             print(f"{model_api_config.model}'s configuration successfully updated.")
     else:
-        with open(CATALOG_JSON_PATH, 'w', encoding="utf-8") as catalog_json:
-            orjson.dump(catalog_json, data, option=orjson.OPT_INDENT_2 )
+        with open(CATALOG_JSON_PATH, "wb") as catalog_json:
+            data = {model_api_config.model: dictionified_config}
+            catalog_json.write(orjson.dumps(data, option=orjson.OPT_INDENT_2))
             print(f"{model_api_config.model}'s configuration successfully updated.")
 
 def _build_parser(is_update: bool = False, bulk_arg: bool = False) -> argparse.ArgumentParser:
@@ -93,7 +94,6 @@ def ModelAPIRegister(arg_vals: list[str] | None = None, bulk: bool = False) -> N
 
     config_to_reg = ModelConfig(
         model=None,
-        response_path=None,
         last_update=None,
         context_window=None,
     )
@@ -111,7 +111,7 @@ def ModelAPIRegister(arg_vals: list[str] | None = None, bulk: bool = False) -> N
         elif isinstance(arg_val, int) and arg_val < 1:
             print(f"Warning: {arg_name} cannot be a zero or negative value.")
 
-    catalog_dict: list[ModelConfig] = getattr(catalog, "model_api_catalog_list")
+    catalog_dict: list[ModelConfig] = getattr(catalog, "model_config_catalog_list")
 
     catalog_dict.append(config_to_reg)
     catalog.model_config_catalog_dict[config_to_reg.model] = config_to_reg
@@ -193,7 +193,7 @@ def CatalogChecker(model_name: str, fallback: bool = False) -> ModelConfig | Lit
     if fallback:
         return catalog.fallback_model_config_catalog_dict[model_name] if model_name in catalog.fallback_model_config_catalog_dict else False
 
-    return catalog.model_config_catalog_dict[model_name] if model_name in catalog.fallback_model_config_catalog_dict
+    return catalog.model_config_catalog_dict[model_name] if model_name in catalog.model_config_catalog_dict else False
 
 def CatalogPull(mode: Literal["list", "dict"], fallback: bool = False) -> list[ModelConfig] | dict[str, ModelConfig]:
 
