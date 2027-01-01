@@ -21,33 +21,39 @@ Each model entry holds the values the router needs to serve it plus the endpoint
 
 ### Model Catalog - Python Runtime Memory
 ```python
-Qwen: ModelConfig = ModelConfig(
-    model="Qwen/Qwen3-0.6B",
+model_config_catalog_dict: dict[str, ModelConfig] = {
+    "Qwen/Qwen3-0.6B": ModelConfig(
+        model="Qwen/Qwen3-0.6B",
+        context_window=32_768,
+        last_update="1798761600",
+    ),
+}
 ```
 
 ### Model Catalog - JSON Permanent Storage
 ```json
 {
-  "Qwen": {
+  "Qwen/Qwen3-0.6B": {
     "model": "Qwen/Qwen3-0.6B",
-    "last_update": 1795483200,
-    "kv_cache_cpu": {"enabled": true, "device": "cpu", "max_size_mb": 2048}
+    "context_window": 32768,
+    "last_update": "1798761600"
   },
-  "Llama": {
+  "meta-llama/Llama-3.2-1B": {
     "model": "meta-llama/Llama-3.2-1B",
-    "last_update": 1795483200,
-    "kv_cache_cpu": {"enabled": true, "device": "cpu", "max_size_mb": 4096}
+    "context_window": 131072,
+    "last_update": "1798761600"
   }
 }
 ```
 
 # Sample Model API Configuration
 
-### Model Register 
+### Model Register
 
 ```bash
-catalog_manager.py
-    --manage "register" \
+python catalog_manager.py \
+    --manage register \
+    --process single \
     --model "Qwen/Qwen3-0.6B" \
     --window 32768
 ```
@@ -55,21 +61,24 @@ catalog_manager.py
 ### Model Update
 
 ```bash
-catalog_manager.py
-    --manage "update" \
+python catalog_manager.py \
+    --manage update \
+    --process single \
     --model "Qwen/Qwen3-0.6B" \
     --window 65536
 ```
 
-# Sample Router Fallback Call
+# Sample Fallback Catalog
 
 ```python
-{
-    "llama-3.1-8b":   ModelConfig(context_window=131_072),
-    "gemma-2-9b":     ModelConfig(context_window=8_192),
-    "qwen3-14b":      ModelConfig(context_window=65_536),
-    "phi-4":          ModelConfig(context_window=16_384),
-    "smollm2-1.7b":   ModelConfig(context_window=8_192),
+fallback_model_config_catalog_dict: dict[str, ModelConfig] = {
+    name: ModelConfig(model=name, context_window=window, last_update="1798761600")
+    for name, window in [
+        ("meta-llama/Llama-3.1-8B", 131_072),
+        ("google/gemma-2-9b", 8_192),
+        ("Qwen/Qwen3-14B", 65_536),
+        ("microsoft/phi-4", 16_384),
+        ("HuggingFaceTB/SmolLM2-1.7B", 8_192),
+    ]
 }
-
 ```
