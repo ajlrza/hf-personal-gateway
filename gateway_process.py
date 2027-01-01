@@ -1,11 +1,14 @@
+from __future__ import annotations
+
 from dataclasses import dataclass
 
 import torch, gc
 
-from typing import Literal
+from typing import Literal, TYPE_CHECKING
 
 from transformers import (
     AutoModel, 
+    AutoModelForCausalLM,
     AutoTokenizer, 
     GenerationConfig, 
 )
@@ -17,7 +20,11 @@ from catalog_manager import (
     CatalogChecker,
 )
 
-from gateway import PromptPayload
+if TYPE_CHECKING:
+    from gateway import PromptPayload
+
+# Last seen usage per device, shared by every load
+GPU_DEVICES: dict[str, DeviceStat] = {}
 
 @dataclass(slots=True)
 class BroadcastModelReply:
@@ -27,7 +34,7 @@ class BroadcastModelReply:
 class BroadcastConfigReply:
     reply: Literal["GOOD", "RISKY", "NOT GOOD"]
 
-@dataclass(slots=True)
+@dataclass(slots=True, kw_only=True)
 class GPU:
 
     auto_flag: bool = False
@@ -47,13 +54,13 @@ class GPU:
                 self.mean_spike += 1
 
             print("The mean GPU usage is higher than usual, applying offloaded cache implementation..")
-            self.offloaded_flag = True
+            self.offload_flag = True
 
         # Compare the previous peak GPU utilization against the current peak
         # Trigger auto device mapping if peak usage has increased against the configured threshold
-        elif gpu_snapshot.curr_max_util >= self.gpu_threshold:
+        elif gpu_snapshot.curr_max_util[1] >= self.gpu_threshold:
 
-            if gpu_snapshot.prev_max_util <= gpu_snapshot.curr_max_util:
+            if gpu_snapshot.prev_max_util[1] <= gpu_snapshot.curr_max_util[1]:
                 self.max_spike += 1
 
             print("The max GPU usage is higher than usual, switching to auto device mapping..")
@@ -116,10 +123,10 @@ def _gpu_check(gpu_devices: dict[str, DeviceStat], gpu_util_snapshot: GPUSnapsho
 
     for device, util in gpu_devices.items():
 
-        iter_max = max(util, iter_prev_max)
+        iter_max = max(util.curr_gpu_util, iter_prev_max)
 
-        if (iter_max == util):
-            iter_curr_max = (device, util)
+        if (iter_max == util.curr_gpu_util):
+            iter_curr_max = (device, util.curr_gpu_util)
 
         iter_prev_max = iter_curr_max[1]
     
@@ -140,6 +147,7 @@ def PipelineWrapper(
         chat,
         tokenize=True,
         return_tensors="pt",
+        return_dict=True,
     ).to("cuda")
 
     with torch.inference_mode():
@@ -164,14 +172,14 @@ def LoadModel(
 
     elif CatalogChecker(model_id) and gpu_state.auto_flag:
         
-        runtime_weights = CatalogPull()
+        runtime_weights = CatalogPull(mode="dict")
         
         for automodel, autotokenizer in runtime_weights.items():
             
             del automodel
             del autotokenizer
             
-        torch.empty.cuda.cache()
+        torch.cuda.empty_cache()
         gc.collect()
 
    # Check current GPU VRAM before a load
@@ -179,7 +187,7 @@ def LoadModel(
     if not gpu_state.auto_flag:
       gpu_snapshot = _gpu_check(gpu_devices, gpu_snapshot)
 
-    model: AutoModel = AutoModel.from_pretrained(model_id, device="auto" if gpu_state.auto_flag else "cuda:0")
+    model: AutoModel = AutoModelForCausalLM.from_pretrained(model_id, device_map="auto" if gpu_state.auto_flag else "cuda:0")
     tokenizer: AutoTokenizer = AutoTokenizer.from_pretrained(model_id)
 
     return ModelLoad(
@@ -188,29 +196,33 @@ def LoadModel(
         snapshot=gpu_snapshot
         )
 
-def RoutePrompt(config: ModelConfig, payload: PromptPayload, gpu_snapshot: GPUSnapshot) -> tuple[str, GPUSnapshot]:
+def RoutePrompt(config: ModelConfig, payload: PromptPayload, gpu_snapshot: GPUSnapshot, gpu_state: GPU) -> tuple[str, GPUSnapshot]:
 
-    loaded: tuple | None = LoadModel(config.model)
+    loaded: tuple | None = LoadModel(config.model, gpu_state, GPU_DEVICES, gpu_snapshot)
 
     if loaded is None:
 
-        model_runtime = CatalogPull(config.model_id)
+        model_runtime = CatalogPull(mode="dict")[config.model]
 
         return PipelineWrapper(
             model=model_runtime.automodel, 
             tokenizer=model_runtime.autotokenizer, 
             chat=payload.Inputs, 
-            gpu_snapshot=gpu_snapshot
+            gpu_snapshot=gpu_snapshot,
+            gpu_state=gpu_state,
+            gpu_devices=GPU_DEVICES
         )
 
     return PipelineWrapper(
-        model=loaded[0], 
-        tokenizer=loaded[1], 
+        model=loaded.model, 
+        tokenizer=loaded.tokenizer, 
         chat=payload.Inputs, 
-        gpu_snapshot=gpu_snapshot
+        gpu_snapshot=gpu_snapshot,
+        gpu_state=gpu_state,
+        gpu_devices=GPU_DEVICES
     )
 
-def BroadcastEvaluate(config: ModelConfig, prompt: PromptPayload, gpu_snapshot: GPUSnapshot, tokens_length: int = None) -> BroadcastConfigReply:
+def BroadcastEvaluate(config: ModelConfig, prompt: PromptPayload = None, gpu_snapshot: GPUSnapshot = None, tokens_length: int = None) -> BroadcastConfigReply:
 
     max_new_tokens = None
     input_tokens = None
@@ -235,7 +247,7 @@ def BroadcastEvaluate(config: ModelConfig, prompt: PromptPayload, gpu_snapshot: 
         if (max_new_tokens is None):
             tokenizer = AutoTokenizer.from_pretrained(config.model)
             input_tokens = tokenizer.apply_chat_template(
-                messages=prompt.Payload,
+                conversation=prompt.Inputs,
                 tokenize=True,
                 add_generation_prompt=True,
                 return_dict=False
@@ -245,13 +257,13 @@ def BroadcastEvaluate(config: ModelConfig, prompt: PromptPayload, gpu_snapshot: 
 
         tokenizer = AutoTokenizer.from_pretrained(config.model)
         input_tokens = tokenizer.apply_chat_template(
-            messages=prompt.Payload,
+            conversation=prompt.Inputs,
             tokenize=True,
             add_generation_prompt=True,
             return_dict=False
         )
 
-    window_ratio = config.context_window / ((input_tokens or 0) + (max_new_tokens or 0))
+    window_ratio = config.context_window / (len(input_tokens or []) + (max_new_tokens or 0))
     print(f"Context window: {config.context_window}, Output budget: {max_new_tokens if max_new_tokens else input_tokens}, Context window ratio: {window_ratio}")
             
     if window_ratio < 0.50:
