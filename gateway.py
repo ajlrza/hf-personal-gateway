@@ -114,14 +114,14 @@ async def Route(
     model: str | list[str] = None, 
     payload: PromptPayload | list[PromptPayload] = None, 
     multi: bool = False,
+    gpu: GPU = None,
 ) -> tuple[str, GPUSnapshot] | dict[str | Literal["error"], any] | Callable:
 
     in_mem_catalog: dict[str, ModelConfig] = CatalogPull(mode="dict")
 
     if isinstance(model, NoneType):
         broadcast_response: dict[str, BroadcastConfigReply] = Broadcast(
-            Evaluate, 
-            payload.Inputs, 
+            payload, 
             gpu_snapshot
         )
 
@@ -144,17 +144,21 @@ async def Route(
 
                 if model[i] not in multi_results:
                     
-                    multi_results[model[i]] = RoutePrompt(
+                    multi_results[model[i]] = [RoutePrompt(
                         config=in_mem_catalog[model[i]],
-                        payload=payload[i]
-                    ) 
+                        payload=payload[i],
+                        gpu_snapshot=gpu_snapshot,
+                        gpu_state=gpu
+                    )]
 
                 elif model[i] in multi_results:
 
                     multi_results[model[i]].append(
                         RoutePrompt(
                             config=in_mem_catalog[model[i]],
-                            payload=payload[i]
+                            payload=payload[i],
+                            gpu_snapshot=gpu_snapshot,
+                            gpu_state=gpu
                         )
                     )   
 
@@ -169,7 +173,7 @@ async def Router(model: str | None, payload: dict[str, any], gpu: GPU) -> dict[s
         return {"error": "Empty payload object."}
 
     wrapped_payload = PromptPayload(
-        Payload=payload,
+        Inputs=payload,
         Metadata={'Datetime': datetime.datetime},
         Model=model
     )
@@ -177,11 +181,13 @@ async def Router(model: str | None, payload: dict[str, any], gpu: GPU) -> dict[s
     RoutedRequest: dict[str, any] | Callable = None
 
     RoutedRequest: dict[str, any] | Callable = await Route(
+        gpu.gpu_snapshot,
         model or None, 
-        payload
+        wrapped_payload,
+        gpu=gpu
     )
 
     if isinstance(RoutedRequest, Callable):
-        return  RoutedRequest(config=model, payload=payload, gpu_snapshot=GPU.gpu_snapshot)
+        return  RoutedRequest(config=CatalogPull(mode="dict")[model], payload=wrapped_payload, gpu_snapshot=gpu.gpu_snapshot, gpu_state=gpu)
     else:
         return RoutedRequest
