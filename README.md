@@ -1,4 +1,4 @@
-# HuggingFace-Gateway
+# HuggingFace-Gateway-L
 
 A self-service, lightweight GPU-informed gateway for HuggingFace-based LLMs. Register each model's config, context window in a runtime catalog persisted to JSON.
 
